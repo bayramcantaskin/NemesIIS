@@ -19,12 +19,12 @@ using System.Windows.Forms;
 [assembly: AssemblyProduct("NemesIIS")]
 [assembly: AssemblyCompany("Bayram Can Ta\u015fk\u0131n - www.bayramcantaskin.com")]
 [assembly: AssemblyCopyright("\u00a9 2026 Bayram Can Ta\u015fk\u0131n")]
-[assembly: AssemblyVersion("1.1.0.0")]
-[assembly: AssemblyFileVersion("1.1.0.0")]
+[assembly: AssemblyVersion("1.1.1.0")]
+[assembly: AssemblyFileVersion("1.1.1.0")]
 
 static class Bilgi
 {
-    public const string Surum = "1.1.0";
+    public const string Surum = "1.1.1";
     public const string Gelistirici = "Bayram Can Ta\u015fk\u0131n";
     public const string Site = "https://www.bayramcantaskin.com";
 }
@@ -243,6 +243,7 @@ partial class AnaForm : Form
             "",
             "2) GUVENLIK TARAMASI",
             "   - Sunucu adlarini / IP'leri her satira bir tane yazin ya da 'Dosyadan yukle' ile alin.",
+            "     Bu bilgisayarin adi ya da IP'si listedeyse WinRM gerekmeden dogrudan taranir.",
             "   - Baska bir yonetici hesabi gerekiyorsa 'Farkli kullaniciyla baglan'i isaretleyin",
             "     (sifre hicbir yere kaydedilmez).",
             "   - 'IIS gunluklerinde istismar izi ara' isaretliyse saldiri izi de aranir (daha uzun surer).",
@@ -610,6 +611,24 @@ partial class AnaForm : Form
         t.Start();
     }
 
+    // Ad / IP bu bilgisayarin kendisini mi gosteriyor? (localhost, 127.x, bilgisayar adi, tam adi ya da kendi IP'lerinden biri)
+    static bool BuBilgisayarMi(string ad)
+    {
+        if (string.IsNullOrWhiteSpace(ad)) return false;
+        string a = ad.Trim().TrimEnd('.');
+        if (a.Equals("localhost", StringComparison.OrdinalIgnoreCase) || a.StartsWith("127.") || a == "::1") return true;
+        if (a.Equals(Environment.MachineName, StringComparison.OrdinalIgnoreCase)) return true;
+        try
+        {
+            if (a.Equals(System.Net.Dns.GetHostEntry("").HostName, StringComparison.OrdinalIgnoreCase)) return true;
+            foreach (var ni in System.Net.NetworkInformation.NetworkInterface.GetAllNetworkInterfaces())
+                foreach (var ua in ni.GetIPProperties().UnicastAddresses)
+                    if (a.Equals(ua.Address.ToString().Split('%')[0], StringComparison.OrdinalIgnoreCase)) return true;
+        }
+        catch { }
+        return false;
+    }
+
     string Hucre(DataGridViewRow r, string kolon) { return Convert.ToString(r.Cells[Array.IndexOf(Kolonlar, kolon)].Value); }
 
     void YamaKur()
@@ -623,10 +642,12 @@ partial class AnaForm : Form
             .Select(r => new { Hedef = Hucre(r, "Hedef") != "" ? Hucre(r, "Hedef") : Hucre(r, "Sunucu"), Ad = Hucre(r, "Sunucu"), KB = Hucre(r, "EksikKB") })
             .ToList();
         if (hedefler.Count == 0) { MessageBox.Show("Yama kurulacak sunucu yok.\r\nOnce TARA calistirin; yalnizca EksikKB sutunu dolu olan satirlara yama kurulur."); return; }
-        if (hedefler.Any(h => h.Hedef == "localhost")) { MessageBox.Show("Bu bilgisayara yama icin 'Yalnizca bu bilgisayari tara' yerine adini/IP'sini listeye yazip tarayin."); return; }
+        bool buBilgisayar = hedefler.Any(h => BuBilgisayarMi(h.Hedef) || BuBilgisayarMi(h.Ad));
 
         string ozet = string.Join("\r\n", hedefler.Select(h => "  " + h.Ad + " (" + h.Hedef + ")  ->  " + h.KB));
         string mesaj = hedefler.Count + " sunucuya .NET guvenlik yamasi kurulacak:\r\n\r\n" + ozet +
+            (buBilgisayar && cmbReboot.SelectedIndex != 0 ? "\r\n\r\nDIKKAT: Listede BU BILGISAYAR da var. Yeniden baslatma gerekirse bu bilgisayar da " +
+                (cmbReboot.SelectedIndex == 1 ? "2 dakika icinde" : "planli saatte") + " yeniden baslar; acik islerinizi kaydedin." : "") +
             "\r\n\r\nKaynak: " + (msuKlasoru != "" ? msuKlasoru + " (.msu), " : "") +
             (chkKatalog.Checked ? "Microsoft Update Katalogu (.msu bu bilgisayara indirilir, imzasi dogrulanir)" : "Windows Update / WSUS") +
             "\r\nYeniden baslatma: " + RebootAciklama() +

@@ -296,6 +296,22 @@ $Toplayici = {
 }
 
 # ---------------------------------------------------------------------------
+# Hedef bu bilgisayarin kendisi mi? (ad, tam ad, herhangi bir IP'si ya da localhost)
+# Kendi IP'sine WinRM ile baglanmak TrustedHosts/kimlik hatasina takilir; boyle hedefler yerelde taranir.
+# ---------------------------------------------------------------------------
+$YerelAdlar = @('localhost', '.', '::1', $env:COMPUTERNAME.ToLowerInvariant())
+try { $YerelAdlar += ([System.Net.Dns]::GetHostEntry('')).HostName.ToLowerInvariant() } catch { }
+try {
+    foreach ($ni in [System.Net.NetworkInformation.NetworkInterface]::GetAllNetworkInterfaces()) {
+        foreach ($ua in $ni.GetIPProperties().UnicastAddresses) { $YerelAdlar += $ua.Address.ToString().Split('%')[0].ToLowerInvariant() }
+    }
+} catch { }
+function YerelMi([string]$ad) {
+    $a = $ad.Trim().TrimEnd('.').ToLowerInvariant()
+    return ($a -like '127.*') -or ($YerelAdlar -contains $a)
+}
+
+# ---------------------------------------------------------------------------
 # Hedefleri topla
 # ---------------------------------------------------------------------------
 $hedefler = @()
@@ -312,13 +328,21 @@ $sonuclar = @()
 if ($Yerel) {
     $sonuclar += & $Toplayici $LogTara.IsPresent $LogGun | Select-Object @{n='Hedef';e={'localhost'}}, *
 } else {
-    # Gecersiz adlar tum taramayi durdurmasin
-    $gecersiz = @($hedefler | Where-Object { $_ -notmatch '^[A-Za-z0-9][A-Za-z0-9\.\-_]*$' })
+    # Gecersiz adlar tum taramayi durdurmasin. -cnotmatch: Turkce Windows'ta harf duyarsiz eslesme buyuk 'I'yi [A-Za-z] icinde saymaz
+    $gecersiz = @($hedefler | Where-Object { $_ -cnotmatch '^[A-Za-z0-9][A-Za-z0-9\.\-_]*$' })
     foreach ($g in $gecersiz) {
         $sonuclar += New-Object PSObject -Property ([ordered]@{ Hedef = $g; Sunucu = $g; Durum = 'ULASILAMADI'; Hata = 'gecersiz sunucu adi / IP' })
     }
     $hedefler = @($hedefler | Where-Object { $gecersiz -notcontains $_ })
-    Write-Host ("{0} sunucu taraniyor (WinRM)..." -f $hedefler.Count) -ForegroundColor Cyan
+    # Bu bilgisayarin kendisi listedeyse WinRM'siz, dogrudan burada taranir (bir kez; ayni makinenin her adi icin satir yazilir)
+    $yerelHedefler = @($hedefler | Where-Object { YerelMi $_ })
+    if ($yerelHedefler.Count -gt 0) {
+        Write-Host ("{0}: bu bilgisayarin kendisi - WinRM'siz, yerel olarak taraniyor" -f ($yerelHedefler -join ', ')) -ForegroundColor Cyan
+        $yerelSonuc = & $Toplayici $LogTara.IsPresent $LogGun
+        foreach ($yh in $yerelHedefler) { $sonuclar += $yerelSonuc | Select-Object @{n='Hedef';e={$yh}}, * }
+        $hedefler = @($hedefler | Where-Object { $yerelHedefler -notcontains $_ })
+    }
+    if ($hedefler.Count -gt 0) { Write-Host ("{0} sunucu taraniyor (WinRM)..." -f $hedefler.Count) -ForegroundColor Cyan }
     # Her sunucu ayri alt is: biten hemen raporlanir; baglantisi kopan / takilan sunucu digerlerini bekletmez.
     $p = @{
         ComputerName  = $hedefler

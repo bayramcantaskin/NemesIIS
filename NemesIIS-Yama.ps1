@@ -307,11 +307,36 @@ function Get-KatalogMsu([string]$kb, [bool]$sunucuMu) {
     return $hedefDosya
 }
 
+# --- Hedef bu bilgisayarin kendisi mi? (ad, tam ad, herhangi bir IP'si ya da localhost) ---
+# Kendi IP'sine WinRM ile baglanmak TrustedHosts/kimlik hatasina takilir; boyle hedefte her sey dogrudan burada yapilir.
+$YerelAdlar = @('localhost', '.', '::1', $env:COMPUTERNAME.ToLowerInvariant())
+try { $YerelAdlar += ([System.Net.Dns]::GetHostEntry('')).HostName.ToLowerInvariant() } catch { }
+try {
+    foreach ($ni in [System.Net.NetworkInformation.NetworkInterface]::GetAllNetworkInterfaces()) {
+        foreach ($ua in $ni.GetIPProperties().UnicastAddresses) { $YerelAdlar += $ua.Address.ToString().Split('%')[0].ToLowerInvariant() }
+    }
+} catch { }
+function YerelMi([string]$ad) {
+    $a = $ad.Trim().TrimEnd('.').ToLowerInvariant()
+    return ($a -like '127.*') -or ($YerelAdlar -contains $a)
+}
+
+# Betik blogunu hedefte calistirir: $ses yoksa (yerel hedef) burada, varsa WinRM oturumunda
+function HedefteCalistir($ses, [scriptblock]$blok, [object[]]$argumanlar = @()) {
+    if ($null -eq $ses) { return & $blok @argumanlar }
+    Invoke-Command -Session $ses -ScriptBlock $blok -ArgumentList $argumanlar
+}
+
 # --- .msu'yu sunucuya gonder: zaten varsa atla; once ADMIN$ (SMB, hizli), olmazsa WinRM ---
 function MsuGonder([string]$sunucu, $ses, $msu, [string]$uzakDir) {
     $uzakYol = Join-Path $uzakDir $msu.Name
-    $mevcut = Invoke-Command -Session $ses -ScriptBlock { param($p, $l) (Test-Path $p) -and ((Get-Item $p).Length -eq $l) } -ArgumentList $uzakYol, $msu.Length
+    $mevcut = HedefteCalistir $ses { param($p, $l) (Test-Path $p) -and ((Get-Item $p).Length -eq $l) } @($uzakYol, $msu.Length)
     if ($mevcut) { Write-Host ("{0}: {1} sunucuda zaten var, kopyalanmadi" -f $sunucu, $msu.Name) -ForegroundColor DarkGray; return $uzakYol }
+    if ($null -eq $ses) {
+        Copy-Item -Path $msu.FullName -Destination $uzakYol -Force
+        Write-Host ("{0}: {1} yerel klasore kopyalandi" -f $sunucu, $msu.Name) -ForegroundColor Cyan
+        return $uzakYol
+    }
 
     $mb = $msu.Length / 1MB
     $t0 = Get-Date
@@ -357,10 +382,14 @@ foreach ($sunucu in @($harita.Keys)) {
     $kbler = @($harita[$sunucu])
     $ses = $null
     try {
-        $sp = @{ ComputerName = $sunucu; SessionOption = $oturumAyari }
-        if ($Credential) { $sp.Credential = $Credential }
-        $ses = New-PSSession @sp
-        $ok = Invoke-Command -Session $ses -ScriptBlock $OnKontrol -ArgumentList $MinBosGB
+        if (YerelMi $sunucu) {
+            Write-Host ("{0}: bu bilgisayarin kendisi - WinRM'siz, yerel olarak kurulacak" -f $sunucu) -ForegroundColor Cyan
+        } else {
+            $sp = @{ ComputerName = $sunucu; SessionOption = $oturumAyari }
+            if ($Credential) { $sp.Credential = $Credential }
+            $ses = New-PSSession @sp
+        }
+        $ok = HedefteCalistir $ses $OnKontrol @($MinBosGB)
         foreach ($u in @($ok.Uyarilar | Where-Object { $_ })) { Write-Host ("{0}: on kontrol uyarisi - {1}" -f $sunucu, $u) -ForegroundColor DarkYellow }
         $sorunlar = @($ok.Sorunlar | Where-Object { $_ })
         if ($sorunlar.Count -gt 0) {
@@ -376,14 +405,14 @@ foreach ($sunucu in @($harita.Keys)) {
                 $msu = Get-ChildItem -Path $YamaKlasoru -Filter '*.msu' | Where-Object { $_.Name -match $kb } | Select-Object -First 1
             }
             if (-not $msu -and $KatalogdanIndir) {
-                if ($null -eq $sunucuMu) { $sunucuMu = Invoke-Command -Session $ses -ScriptBlock { (Get-WmiObject Win32_OperatingSystem).ProductType -ne 1 } }
+                if ($null -eq $sunucuMu) { $sunucuMu = HedefteCalistir $ses { (Get-WmiObject Win32_OperatingSystem).ProductType -ne 1 } }
                 try { $msu = Get-Item (Get-KatalogMsu $kb $sunucuMu) }
                 catch { Write-Host ("{0}: {1} katalogdan alinamadi ({2}), Windows Update denenecek" -f $sunucu, $kb, $_.Exception.Message) -ForegroundColor DarkYellow }
             }
             $msuUzak = ''
             if ($msu) {
                 if (-not $uzakDir) {
-                    $uzakDir = Invoke-Command -Session $ses -ScriptBlock {
+                    $uzakDir = HedefteCalistir $ses {
                         $d = Join-Path $env:WINDIR 'Temp\NemesIIS'; if (-not (Test-Path $d)) { New-Item -ItemType Directory -Path $d | Out-Null }; $d }
                 }
                 $msuUzak = MsuGonder $sunucu $ses $msu $uzakDir
@@ -393,7 +422,7 @@ foreach ($sunucu in @($harita.Keys)) {
             $msuler += $msuUzak
         }
         $sureDk = [Math]::Max(60, $ZamanAsimiDk * $kbler.Count + 30)
-        $r = Invoke-Command -Session $ses -ScriptBlock $Baslat -ArgumentList $GorevMetni, $kbler, $msuler, $YenidenBaslat.IsPresent, $YenidenBaslatSaat, $sureDk
+        $r = HedefteCalistir $ses $Baslat @($GorevMetni, [string[]]$kbler, [string[]]$msuler, $YenidenBaslat.IsPresent, $YenidenBaslatSaat, $sureDk)
         if ($r -eq 'calisiyor') { Write-Host ("{0}: sunucuda NemesIIS gorevi zaten calisiyor; yeni gorev baslatilmadi, onun sonucu izleniyor" -f $sunucu) -ForegroundColor DarkYellow }
         else { Write-Host ("{0}: {1} kurulumu sunucuya teslim edildi" -f $sunucu, ($kbler -join ' + ')) -ForegroundColor Cyan }
         $takip[$sunucu] = @{ Kbler = $kbler; Yazilan = 0; Asama = ''; Bitti = $false; SonErisim = Get-Date; Erisilemiyor = $false; Durmus = 0; Ad = '' }
@@ -412,9 +441,12 @@ while (@($takip.Values | Where-Object { -not $_.Bitti }).Count -gt 0) {
         $st = $takip[$sunucu]
         if ($st.Bitti) { continue }
         try {
-            $ip = @{ ComputerName = $sunucu; ScriptBlock = $Yokla; ArgumentList = (, [string[]]$st.Kbler); SessionOption = $oturumAyari; ErrorAction = 'Stop' }
-            if ($Credential) { $ip.Credential = $Credential }
-            $y = Invoke-Command @ip
+            if (YerelMi $sunucu) { $y = & $Yokla ([string[]]$st.Kbler) }
+            else {
+                $ip = @{ ComputerName = $sunucu; ScriptBlock = $Yokla; ArgumentList = (, [string[]]$st.Kbler); SessionOption = $oturumAyari; ErrorAction = 'Stop' }
+                if ($Credential) { $ip.Credential = $Credential }
+                $y = Invoke-Command @ip
+            }
         } catch {
             if (-not $st.Erisilemiyor) {
                 Write-Host ("{0}: sunucuya erisilemiyor (yeniden basliyor olabilir), bekleniyor..." -f $sunucu) -ForegroundColor DarkYellow

@@ -56,7 +56,8 @@ gösterir.
 
 1. **2. Güvenlik taraması** sekmesinde sunucu adlarını / IP'leri her satıra bir tane yazın ya da
    **Dosyadan yükle** ile bir metin dosyasından alın. Aracın çalıştığı bilgisayarı denetlemek
-   için **Yalnızca bu bilgisayarı tara** kutusunu işaretleyin.
+   için **Yalnızca bu bilgisayarı tara** kutusunu işaretleyin. Bu bilgisayarın adı ya da IP'si listede
+   olursa da WinRM gerekmeden doğrudan taranır ve yamalanır.
 2. Başka bir yönetici hesabı gerekiyorsa **Farklı kullanıcıyla bağlan**'ı işaretleyip kullanıcı adı ve şifreyi
    girin. Şifre hiçbir yere kaydedilmez ve komut satırında görünmez.
 3. **IIS günlüklerinde istismar izi ara** işaretliyse son N günün IIS günlüklerinde saldırı izi de aranır
