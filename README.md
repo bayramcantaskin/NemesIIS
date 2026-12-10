@@ -1,5 +1,10 @@
 # NemesIIS Tarama ve Yama Aracı
 
+![NemesIIS: Windows / IIS sunucularını toplu tarayan ve eksik .NET Framework yamalarını kuran araç](docs/kapak.png)
+
+**[⬇️ Son sürümü indir (NemesIIS.exe)](https://github.com/bayramcantaskin/NemesIIS/releases/latest/download/NemesIIS.exe)** ·
+[Tüm sürümler](https://github.com/bayramcantaskin/NemesIIS/releases)
+
 **CVE-2026-142748 "NemesIIS"** (USOM TR-26-1727) için Windows sunucularını toplu olarak tarayan ve eksik
 .NET Framework güvenlik güncellemelerini kuran, çift tıklayarak çalışan küçük bir araç.
 
