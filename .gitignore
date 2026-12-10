@@ -1,0 +1,6 @@
+# Tarama/yama ciktilari: sunucu adlari, IP'ler, gunlukler, indirilen .msu'lar - asla depoya girmez
+sonuc/
+
+# Derlenmis exe: derle.cmd ile uretilir (dagitim icin GitHub Releases kullanin)
+*.exe
+*.pdb
