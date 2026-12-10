@@ -16,6 +16,10 @@
   Temizlik: basarili / zaten kurulu KB'nin dosyalari silinir; hata olursa .msu yeniden deneme icin kalir.
   Yeniden baslatma (yalnizca gerekiyorsa): -YenidenBaslat = 120 sn sonra; -YenidenBaslatSaat '03:00' =
   o saatte (sunucu saati; gecmisse ertesi gun). Iptal: sunucuda shutdown /a
+  On kontrol (her sunucuda, indirme/kopyalamadan once): sistem diskinde en az -MinBosGB (varsayilan 2) GB
+  bos yer; Windows Update, Windows Modules Installer ve Gorev Zamanlayici hizmetleri devre disi olmamali.
+  Sorun bulunan sunucu atlanir ve nedeni 'ON KONTROL BASARISIZ' olarak yazilir. Bekleyen yeniden baslatma
+  ya da suren baska bir kurulum yalnizca uyari olarak bildirilir.
   Kurulumdan sonra sunucu yeniden baslatilmadan koruma devreye GIRMEZ.
 
 .EXAMPLE
@@ -35,6 +39,7 @@ param(
     [string]$YenidenBaslatSaat,
     [int]$ZamanAsimiDk = 120,
     [int]$YoklamaSn = 15,
+    [double]$MinBosGB = 2,
     [string]$CiktiKlasoru = (Join-Path $PSScriptRoot 'sonuc')
 )
 $ErrorActionPreference = 'Stop'
@@ -215,6 +220,30 @@ $Baslat = {
     'baslatildi'
 }
 
+# Yama oncesi on kontrol (kisa surer): kurulumu bastan engelleyecek sorunlari indirme/kopyalamadan once yakalar
+$OnKontrol = {
+    param([double]$minGB)
+    $sorun = @(); $uyari = @()
+    $surucu = $env:SystemDrive
+    $disk = Get-WmiObject Win32_LogicalDisk -Filter ("DeviceID='{0}'" -f $surucu)
+    $bos = [Math]::Round([double]$disk.FreeSpace / 1GB, 1)
+    if ($bos -lt $minGB) { $sorun += ('{0} diskinde {1:N1} GB bos, en az {2} GB gerekli' -f $surucu, $bos, $minGB) }
+    # wusa ve Windows Update icin wuauserv + TrustedInstaller; sunucudaki kurulum gorevi icin Schedule gerekir
+    foreach ($h in @(@('wuauserv', 'Windows Update'), @('TrustedInstaller', 'Windows Modules Installer'), @('Schedule', 'Gorev Zamanlayici'))) {
+        $w = Get-WmiObject Win32_Service -Filter ("Name='{0}'" -f $h[0])
+        if (-not $w) { $sorun += ('{0} ({1}) hizmeti yok' -f $h[1], $h[0]) }
+        elseif ($w.StartMode -eq 'Disabled') { $sorun += ('{0} ({1}) hizmeti devre disi - baslangic turunu Elle yapin' -f $h[1], $h[0]) }
+        elseif ($h[0] -eq 'Schedule' -and $w.State -ne 'Running') { $sorun += 'Gorev Zamanlayici (Schedule) calismiyor' }
+    }
+    if (Test-Path 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Component Based Servicing\RebootPending') {
+        $uyari += 'bekleyen bir yeniden baslatma var; bazi paketler ancak ondan sonra kurulabilir'
+    }
+    if (Get-Process -Name TiWorker, wusa -ErrorAction SilentlyContinue) {
+        $uyari += 'sunucuda baska bir guncelleme islemi suruyor; kurulum onun bitmesini bekleyebilir'
+    }
+    New-Object PSObject -Property @{ Ad = $env:COMPUTERNAME; Surucu = $surucu; BosGB = $bos; Sorunlar = $sorun; Uyarilar = $uyari }
+}
+
 # Ilerlemeyi okur (kisa surer)
 $Yokla = {
     param([string[]]$kbler)
@@ -319,7 +348,7 @@ $takip = [ordered]@{}
 function SonucEkle($hedef, $ad, $kb, $sonuc, $rb) {
     [void]$sonuclar.Add((New-Object PSObject -Property @{ Hedef = $hedef; Sunucu = $ad; KB = $kb; Sonuc = $sonuc; Reboot = $rb }))
     $renk = 'Green'
-    if ($sonuc -match 'HATA|BULUNAMADI|ZAMAN|YARIM|BAGLANILAMADI|ERISILEMIYOR' -and $sonuc -notmatch '^KURULDU') { $renk = 'Red' } elseif ($rb) { $renk = 'Yellow' }
+    if ($sonuc -match 'HATA|BULUNAMADI|ZAMAN|YARIM|BAGLANILAMADI|ERISILEMIYOR|BASARISIZ' -and $sonuc -notmatch '^KURULDU') { $renk = 'Red' } elseif ($rb) { $renk = 'Yellow' }
     Write-Host ("{0}: >>> {1} {2}" -f $hedef, $kb, $sonuc) -ForegroundColor $renk
 }
 
@@ -331,6 +360,14 @@ foreach ($sunucu in @($harita.Keys)) {
         $sp = @{ ComputerName = $sunucu; SessionOption = $oturumAyari }
         if ($Credential) { $sp.Credential = $Credential }
         $ses = New-PSSession @sp
+        $ok = Invoke-Command -Session $ses -ScriptBlock $OnKontrol -ArgumentList $MinBosGB
+        foreach ($u in @($ok.Uyarilar | Where-Object { $_ })) { Write-Host ("{0}: on kontrol uyarisi - {1}" -f $sunucu, $u) -ForegroundColor DarkYellow }
+        $sorunlar = @($ok.Sorunlar | Where-Object { $_ })
+        if ($sorunlar.Count -gt 0) {
+            SonucEkle $sunucu ([string]$ok.Ad) ($kbler -join ',') ('ON KONTROL BASARISIZ: ' + ($sorunlar -join '; ')) $false
+            continue
+        }
+        Write-Host ("{0}: on kontrol tamam ({1} bos: {2:N1} GB)" -f $sunucu, $ok.Surucu, [double]$ok.BosGB) -ForegroundColor DarkGray
         $msuler = @()
         $uzakDir = $null; $sunucuMu = $null
         foreach ($kb in $kbler) {

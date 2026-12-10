@@ -19,12 +19,12 @@ using System.Windows.Forms;
 [assembly: AssemblyProduct("NemesIIS")]
 [assembly: AssemblyCompany("Bayram Can Ta\u015fk\u0131n - www.bayramcantaskin.com")]
 [assembly: AssemblyCopyright("\u00a9 2026 Bayram Can Ta\u015fk\u0131n")]
-[assembly: AssemblyVersion("1.0.0.0")]
-[assembly: AssemblyFileVersion("1.0.0.0")]
+[assembly: AssemblyVersion("1.1.0.0")]
+[assembly: AssemblyFileVersion("1.1.0.0")]
 
 static class Bilgi
 {
-    public const string Surum = "1.0.0";
+    public const string Surum = "1.1.0";
     public const string Gelistirici = "Bayram Can Ta\u015fk\u0131n";
     public const string Site = "https://www.bayramcantaskin.com";
 }
@@ -171,6 +171,7 @@ partial class AnaForm : Form
         Controls.Add(tabs);
         Controls.Add(AltCubuk());
         AyarlariYukle();
+        Shown += delegate { GuncellemeyiDenetle(); };
     }
 
     TabControl sekmeler;
@@ -181,12 +182,38 @@ partial class AnaForm : Form
         var cubuk = new StatusStrip { SizingGrip = false };
         var yardim = new ToolStripStatusLabel("Nasil kullanilir?") { IsLink = true };
         yardim.Click += delegate { NasilKullanilir(); };
+        yeniSurum = new ToolStripStatusLabel { IsLink = true, Visible = false, LinkColor = Color.Red, ActiveLinkColor = Color.DarkRed,
+            Font = new Font("Segoe UI", 9f, FontStyle.Bold), Margin = new Padding(20, 3, 0, 2) };
+        yeniSurum.Click += delegate { try { Process.Start(Guncelleme.SurumlerSayfasi); } catch { } };
         var bosluk = new ToolStripStatusLabel { Spring = true };
         var gel = new ToolStripStatusLabel("NemesIIS v" + Bilgi.Surum + "  |  Gelistirici: " + Bilgi.Gelistirici + "  |");
         var site = new ToolStripStatusLabel("www.bayramcantaskin.com") { IsLink = true };
         site.Click += delegate { try { Process.Start(Bilgi.Site); } catch { } };
-        cubuk.Items.AddRange(new ToolStripItem[] { yardim, bosluk, gel, site });
+        cubuk.Items.AddRange(new ToolStripItem[] { yardim, yeniSurum, bosluk, gel, site });
         return cubuk;
+    }
+
+    ToolStripStatusLabel yeniSurum;
+    bool guncellemeKontrol = true;
+
+    // Acilista arka planda GitHub'daki son surume bakar; daha yenisi varsa alt cubukta baglanti gosterir
+    void GuncellemeyiDenetle()
+    {
+        if (!guncellemeKontrol) return;
+        ThreadPool.QueueUserWorkItem(delegate {
+            string etiket = Guncelleme.YeniSurum(Bilgi.Surum);
+            if (etiket == null) return;
+            try
+            {
+                BeginInvoke(new Action(delegate {
+                    yeniSurum.Text = "Yeni surum var: " + etiket + " - indirmek icin tiklayin";
+                    yeniSurum.ToolTipText = Guncelleme.SurumlerSayfasi;
+                    yeniSurum.Visible = true;
+                    Text += "   [yeni surum: " + etiket + "]";
+                }));
+            }
+            catch { }   // pencere bu arada kapandiysa
+        });
     }
 
     void NasilKullanilir()
@@ -235,6 +262,9 @@ partial class AnaForm : Form
             "     indirilir, imzasi dogrulanir ve sunuculara ADMIN$ ile kopyalanir.",
             "   - Yeniden baslatma: Yapma / Hemen (2 dk sonra) / Planli saatte (or. 03:00).",
             "     Etki alani denetleyicisi, POS gibi kritik sunucularda PLANLI SAAT secin.",
+            "   - Kurulumdan once her sunucuda on kontrol yapilir: sistem diskinde en az 2 GB bos yer,",
+            "     Windows Update, Windows Modules Installer ve Gorev Zamanlayici hizmetleri. Sorun varsa",
+            "     o sunucu atlanir ve nedeni YamaAsamasi sutununda 'ON KONTROL BASARISIZ' olarak yazilir.",
             "   - SECILENLERE YAMA KUR'a basin. Kurulum ve yeniden baslatmayi sunucunun kendisi",
             "     yapar; pencere kapansa da Durdur'a basilsa da is yarida kalmaz.",
             "   - Bitince tarama kendiliginden yenilenir. Yeniden baslatmadan sonra yeniden TARA yapin.",
@@ -247,6 +277,8 @@ partial class AnaForm : Form
             "IPUCLARI",
             "   - Tarama sirasinda yeniden baslayan sunucu birkac dakika sonra atlanir; sonra yeniden tarayin.",
             "   - Planli yeniden baslatmayi iptal etmek icin sunucuda: shutdown /a",
+            "   - Yeni bir surum cikinca alt cubukta kirmizi 'Yeni surum var' baglantisi gorunur.",
+            "     KB eslesmeleri Microsoft'un yeni paketleriyle degisebilir; guncel surumu kullanin.",
             "",
             "Gelistirici: " + Bilgi.Gelistirici + " - www.bayramcantaskin.com"
         });
@@ -339,7 +371,7 @@ partial class AnaForm : Form
             }
             r.Cells[kA].Value = mesaj;
             if (mesaj.StartsWith("SONUC: "))
-                r.Cells[kA].Style.BackColor = System.Text.RegularExpressions.Regex.IsMatch(mesaj, "HATA|BULUNAMADI|ZAMAN|BAGLANILAMADI") ? Color.FromArgb(255, 170, 170) : Color.FromArgb(190, 235, 190);
+                r.Cells[kA].Style.BackColor = System.Text.RegularExpressions.Regex.IsMatch(mesaj, "HATA|BULUNAMADI|ZAMAN|BAGLANILAMADI|BASARISIZ|YARIM|ERISILEMIYOR") ? Color.FromArgb(255, 170, 170) : Color.FromArgb(190, 235, 190);
             else r.Cells[kA].Style.BackColor = Color.FromArgb(200, 225, 255);
         }
     }
@@ -484,6 +516,7 @@ partial class AnaForm : Form
             DateTime t;
             if (a.TryGetValue("saat", out v) && DateTime.TryParseExact(v, "HH:mm", null, System.Globalization.DateTimeStyles.None, out t)) dtSaat.Value = DateTime.Today.Add(t.TimeOfDay);
             if (a.TryGetValue("gizle", out v)) chkGizle.Checked = v == "1";
+            if (a.TryGetValue("guncellemeKontrol", out v)) guncellemeKontrol = v != "0";
         }
         catch { }
     }
@@ -502,7 +535,8 @@ partial class AnaForm : Form
                 "katalog=" + (chkKatalog.Checked ? "1" : "0"),
                 "reboot=" + cmbReboot.SelectedIndex,
                 "saat=" + dtSaat.Value.ToString("HH:mm"),
-                "gizle=" + (chkGizle.Checked ? "1" : "0") }, Encoding.UTF8);
+                "gizle=" + (chkGizle.Checked ? "1" : "0"),
+                "guncellemeKontrol=" + (guncellemeKontrol ? "1" : "0") }, Encoding.UTF8);
         }
         catch { }
     }

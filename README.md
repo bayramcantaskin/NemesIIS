@@ -18,7 +18,11 @@ Açık, ASP.NET'in çalışma anında derleme yolunda kod enjeksiyonuna izin ver
   `\\sunucu\ADMIN$` ile kopyalanır ve sunucuda SYSTEM görevi olarak kurulur. Paket kurulamazsa Windows Update /
   WSUS denenir. Kurulum ve yeniden başlatma (hemen ya da planlı saatte) tamamen sunucudaki görev tarafından
   yapılır. Araç kapansa ya da sunucu yeniden başlasa bile iş yarıda kalmaz; araç kısa bağlantılarla durumu yoklar.
+- **Yama öncesi ön kontrol:** Her sunucuda, indirme ve kopyalamadan önce sistem diskindeki boş alan ve
+  kurulumun ihtiyaç duyduğu hizmetler denetlenir. Sorunlu sunucu, nedeni yazılarak atlanır.
 - **Raporlar:** CSV (Excel uyumlu), JSON, HTML rapor ve saatli günlük dosyası `sonuc\` klasörüne yazılır.
+- **Yeni sürüm bildirimi:** Microsoft yeni paket çıkardıkça KB eşlemeleri güncellenir. Yeni bir sürüm
+  yayınlanınca pencerenin alt çubuğunda kırmızı **Yeni sürüm var** bağlantısı görünür.
 
 ## Gereksinimler
 
@@ -80,7 +84,19 @@ gösterir.
    - **Planlı saatte:** ör. 03:00 (sunucunun saatine göre; geçmişse ertesi gün)
 
    Etki alanı denetleyicisi, POS ve benzeri kritik sunucularda **planlı saati** seçin.
-4. **SEÇİLENLERE YAMA KUR**'a basın ve onaylayın. Her sunucunun aşaması tablodaki *YamaAsamasi* sütununda görünür.
+4. **SEÇİLENLERE YAMA KUR**'a basın ve onaylayın. Önce her sunucuda ön kontrol yapılır:
+
+   | Kontrol | Sorun olursa |
+   | --- | --- |
+   | Sistem diskinde en az 2 GB boş yer | Sunucu atlanır |
+   | Windows Update (`wuauserv`), Windows Modules Installer (`TrustedInstaller`) devre dışı değil | Sunucu atlanır |
+   | Görev Zamanlayıcı (`Schedule`) çalışıyor | Sunucu atlanır |
+   | Bekleyen yeniden başlatma ya da süren başka bir kurulum | Yalnızca uyarı |
+
+   Atlanan sunucunun nedeni *YamaAsamasi* sütununda `ON KONTROL BASARISIZ: ...` olarak görünür. Sorunu
+   giderip yeniden deneyin.
+
+   Ardından kurulum başlar. Her sunucunun aşaması tablodaki *YamaAsamasi* sütununda görünür.
 5. Kurulum ve yeniden başlatmayı sunucunun kendisi yapar. Pencereyi kapatsanız ya da **Durdur**'a bassanız bile
    iş sunucuda devam eder; yalnızca ilerleme izlenmez.
 6. Bitince tarama kendiliğinden yenilenir. Yeniden başlatmalardan sonra bir kez daha **TARA** yapın.

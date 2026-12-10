@@ -1,0 +1,120 @@
+# Her gonderimde derler ve betikleri denetler. "v*" etiketi gonderilince exe'yi GitHub'da derleyip
+# o surumun release'ine ekler; boylece indirilen exe'nin depodaki koddan uretildigi dogrulanabilir:
+#   gh attestation verify NemesIIS.exe -R bayramcantaskin/NemesIIS
+name: Derle
+
+on:
+  push:
+    branches: [main]
+    tags: ['v*']
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  derle:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: PowerShell betiklerini denetle
+        shell: powershell
+        run: |
+          $hata = 0
+          foreach ($f in Get-ChildItem -Filter *.ps1) {
+            $t = $null; $e = $null
+            [void][System.Management.Automation.Language.Parser]::ParseFile($f.FullName, [ref]$t, [ref]$e)
+            foreach ($x in $e) { Write-Host "::error file=$($f.Name),line=$($x.Extent.StartLineNumber)::$($x.Message)"; $hata++ }
+          }
+          if ($hata) { exit 1 }
+          Write-Host 'Betiklerde sozdizimi hatasi yok.'
+
+      - name: Derle
+        shell: cmd
+        run: |
+          call derle.cmd
+          if errorlevel 1 exit /b 1
+          if not exist NemesIIS.exe exit /b 1
+
+      - name: Surum etiketle uyumlu mu
+        if: startsWith(github.ref, 'refs/tags/v')
+        shell: powershell
+        env:
+          ETIKET: ${{ github.ref_name }}
+        run: |
+          $kod = [regex]::Match((Get-Content NemesIIS.cs -Raw), 'Surum = "([^"]+)"').Groups[1].Value
+          if ($env:ETIKET.TrimStart('v') -ne $kod) {
+            Write-Host "::error::Etiket $env:ETIKET ile koddaki surum ($kod) uyusmuyor. NemesIIS.cs icindeki Surum ve AssemblyVersion degerlerini guncelleyin."
+            exit 1
+          }
+
+      - name: SHA256
+        shell: powershell
+        run: |
+          $h = (Get-FileHash .\NemesIIS.exe -Algorithm SHA256).Hash
+          [IO.File]::WriteAllText("$PWD\NemesIIS.exe.sha256", "$h  NemesIIS.exe`n")
+          "SHA256 ``$h``" | Out-File -Append -Encoding utf8 $env:GITHUB_STEP_SUMMARY
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: NemesIIS
+          path: |
+            NemesIIS.exe
+            NemesIIS.exe.sha256
+          if-no-files-found: error
+
+  yayinla:
+    needs: derle
+    if: startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+      id-token: write
+      attestations: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: NemesIIS
+
+      - name: Kaynak kaniti (attestation)
+        uses: actions/attest-build-provenance@v2
+        with:
+          subject-path: NemesIIS.exe
+
+      - name: Release olustur ya da guncelle
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          ETIKET: ${{ github.ref_name }}
+        run: |
+          h=$(cut -d' ' -f1 NemesIIS.exe.sha256)
+          cat > notlar.md <<'SON'
+          ## İndir ve çalıştır
+
+          **Assets** bölümünden `NemesIIS.exe` dosyasını indirip çift tıklayın; kurulum gerekmez.
+          Gereksinimler ve kullanım: [README](https://github.com/__DEPO__#readme).
+
+          ## Doğrulama
+
+          Bu exe GitHub Actions'ta, bu sürümün etiketindeki koddan derlendi.
+
+          ```
+          SHA256  __SHA__  NemesIIS.exe
+          ```
+
+          ```powershell
+          Get-FileHash .\NemesIIS.exe -Algorithm SHA256
+          gh attestation verify NemesIIS.exe -R __DEPO__
+          ```
+
+          Exe imzasız olduğu için Windows SmartScreen uyarı verebilir: **Ek bilgi → Yine de çalıştır**.
+          SON
+          sed -i "s|__SHA__|$h|g; s|__DEPO__|$GH_REPO|g" notlar.md
+          if gh release view "$ETIKET" >/dev/null 2>&1; then
+            gh release upload "$ETIKET" NemesIIS.exe NemesIIS.exe.sha256 --clobber
+          else
+            gh release create "$ETIKET" NemesIIS.exe NemesIIS.exe.sha256 --verify-tag \
+              --title "NemesIIS ${ETIKET#v}" --notes-file notlar.md --generate-notes
+          fi
